@@ -6,7 +6,7 @@ from pytest_cases import parametrize_with_cases
 from eddsa_threshold.eddsa.curves.base.edwards_curve import EdwardsCurve
 from eddsa_threshold.frost.core.base.frost_hashing import FrostHashing
 from eddsa_threshold.frost.trusted_dealer import FrostTrustedDealer
-from eddsa_threshold.frost.core.frost_types import GroupInfo, SecretShare, SigningPackage, VSSCommitment
+from eddsa_threshold.frost.core.frost_types import SecretShare, VSSCommitment
 from eddsa_threshold.frost.core.util import binding_factor_for_participant, compute_binding_factors, derive_group_info
 from eddsa_threshold.frost.participant import FrostParticipant
 from eddsa_threshold.frost.coordinator import FrostCoordinator
