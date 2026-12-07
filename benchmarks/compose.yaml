@@ -5,4 +5,4 @@ services:
         dockerfile: DOCKERFILE
       volumes:
         - .:/benchmarks
-      command: python run_benchmarks.py
+      command: sh -c "pip show eddsa-threshold && python run_benchmarks.py"

@@ -17,10 +17,10 @@ from eddsa_threshold.frost.participant import FrostParticipant
 from eddsa_threshold.frost.trusted_dealer import FrostTrustedDealer
 
 
-MESSAGE_SIZES = [8, 128, 1024, 16384]
-MESSAGE_COUNTS = [8, 128, 1024]
+MESSAGE_SIZES = [8, 128, 2048, 16384]
+MESSAGE_COUNTS = [8, 128, 512]
 
-PARTICIPANT_COUNTS = [8, 128, 1024]  # t=n for FROST
+PARTICIPANT_COUNTS = [8, 128, 512]  # t=n for FROST
 
 RANDOM_SEED = 42
 random.seed(RANDOM_SEED)
@@ -274,7 +274,7 @@ def benchmark_frost_ed448():
 
 
 if __name__ == "__main__":
-    output_path = Path("benchmarks/benchmarks.csv")
+    output_path = Path("benchmarks.csv")
     output_path.parent.mkdir(parents=True, exist_ok=True)
     
     with output_path.open("w", newline="") as csvfile:
