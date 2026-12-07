@@ -1,0 +1,8 @@
+services:
+    benchmark:
+      build:
+        context: .
+        dockerfile: DOCKERFILE
+      volumes:
+        - .:/benchmarks
+      command: python run_benchmarks.py

@@ -2,6 +2,8 @@ import time
 import csv
 import random
 
+from pathlib import Path
+
 from eddsa_threshold.eddsa.algorithms.ed25519 import Ed25519
 from eddsa_threshold.eddsa.algorithms.ed448 import Ed448
 from eddsa_threshold.eddsa.curves.ed25519.ed25519_curve import Ed25519Curve
@@ -272,7 +274,10 @@ def benchmark_frost_ed448():
 
 
 if __name__ == "__main__":
-    with open("benchmarks/benchmarks.csv", "w", newline="") as csvfile:
+    output_path = Path("benchmarks/benchmarks.csv")
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    
+    with output_path.open("w", newline="") as csvfile:
         writer = csv.writer(csvfile)
         writer.writerow(["Algorithm", "Curve", "Operation", "Message Size (bytes)", "Message Count", "Threshold (t)", "Data Transferred (bytes)", "Average Time (s)"])
         writer.writerows(benchmark_frost_ed25519())
