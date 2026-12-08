@@ -1,33 +1,40 @@
-import time
 import csv
-import random
 import multiprocessing
+import random
+import time
 import traceback
+from collections.abc import Callable
 from multiprocessing.connection import Connection
-from typing import Any, Callable, Generic, TypeVar
-
 from pathlib import Path
+from typing import Any, Generic, TypeVar
 
-from eddsa_threshold.eddsa.algorithms.ed25519 import Ed25519
 from eddsa_threshold.eddsa.algorithms.ed448 import Ed448
+from eddsa_threshold.eddsa.algorithms.ed25519 import Ed25519
 from eddsa_threshold.eddsa.curves.base.edwards_curve import EdwardsCurve
-from eddsa_threshold.eddsa.curves.ed25519.ed25519_curve import Ed25519Curve
 from eddsa_threshold.eddsa.curves.ed448.ed448_curve import Ed448Curve
-from eddsa_threshold.eddsa.keys.ed25519_keypair import Ed25519Keypair
+from eddsa_threshold.eddsa.curves.ed25519.ed25519_curve import Ed25519Curve
 from eddsa_threshold.eddsa.keys.ed448_keypair import Ed448Keypair
+from eddsa_threshold.eddsa.keys.ed25519_keypair import Ed25519Keypair
 from eddsa_threshold.frost.coordinator import FrostCoordinator
 from eddsa_threshold.frost.core.base.frost_hashing import FrostHashing
-from eddsa_threshold.frost.core.ed25519.frost_hashing import Ed25519FrostHashing
 from eddsa_threshold.frost.core.ed448.frost_hashing import Ed448FrostHashing
-from eddsa_threshold.frost.core.frost_types import NonceCommitment, SecretShare, SecretValue, SessionId, SigningPackage, VSSCommitment
+from eddsa_threshold.frost.core.ed25519.frost_hashing import Ed25519FrostHashing
+from eddsa_threshold.frost.core.frost_types import (
+    NonceCommitment,
+    SecretShare,
+    SecretValue,
+    SessionId,
+    SigningPackage,
+    VSSCommitment,
+)
 from eddsa_threshold.frost.participant import FrostParticipant
 from eddsa_threshold.frost.trusted_dealer import FrostTrustedDealer
-
 
 MESSAGE_SIZES = [8, 128, 2048, 16384]
 MESSAGE_COUNTS = [8, 128, 512]
 
 PARTICIPANT_COUNTS = [8, 128, 512]  # t=n for FROST
+BENCHMARK_RUNS = 5
 
 RANDOM_SEED = 42
 random.seed(RANDOM_SEED)
@@ -35,13 +42,7 @@ random.seed(RANDOM_SEED)
 T = TypeVar("T")
 
 
-def _participant_process_main(
-    participant_id: int,
-    threshold: int,
-    max_participants: int,
-    curve_name: str,
-    connection: Connection,
-) -> None:
+def _participant_process_main(participant_id: int, threshold: int, max_participants: int, curve_name: str, connection: Connection) -> None:
     try:
         if curve_name == "Ed25519":
             curve = Ed25519Curve()
@@ -171,90 +172,120 @@ def _wait_for_process_calls(calls: list[ParticipantProcessCall[T]]) -> list[T]:
     return [call.result() for call in calls]
 
 
-def benchmark_ed25519():
-    keypair = Ed25519Keypair.from_private_bytes(random.randbytes(32))
+def _trimmed_mean(times: list[float]) -> float:
+    if len(times) < 3:
+        raise ValueError("At least three benchmark runs are required")
+    sorted_times = sorted(times)
+    return sum(sorted_times[1:-1]) / (len(sorted_times) - 2)
 
+
+def _benchmark_eddsa(curve_name: str, sign: Callable[[bytes], bytes], verify: Callable[[bytes, bytes], bool], signature_size: int):
     results = []
     for message_size in MESSAGE_SIZES:
         for message_count in MESSAGE_COUNTS:
-            print(f"Benchmarking EdDSA Ed25519 with message size {message_size} bytes and message count {message_count}...")
+            print(
+                f"Benchmarking EdDSA {curve_name} with message size {message_size} bytes "
+                f"and message count {message_count}..."
+            )
 
             messages = [random.randbytes(message_size) for _ in range(message_count)]
 
             times = []
-            for i in range(5):
-                start_time = time.time()
+            for _ in range(BENCHMARK_RUNS):
+                start_time = time.perf_counter()
                 for message in messages:
-                    Ed25519.sign(message, keypair)
-                end_time = time.time()
-                times.append(end_time - start_time)
+                    sign(message)
+                times.append(time.perf_counter() - start_time)
+            results.append(("EdDSA", curve_name, "sign", message_size, message_count, "", "", _trimmed_mean(times)))
 
-            times.sort()
-            times = times[1:-1]
-            avg_time = sum(times) / len(times)
-            results.append(("EdDSA", "Ed25519", "sign", message_size, message_count, "", "", avg_time))
-
-            signatures = [Ed25519.sign(message, keypair) for message in messages]
+            signatures = [sign(message) for message in messages]
             for i in range(0, len(signatures), 2):
-                signatures[i] = random.randbytes(64)
+                signatures[i] = random.randbytes(signature_size)
 
             times = []
-            for i in range(5):
-                start_time = time.time()
-                for j in range(len(messages)):
-                    Ed25519.verify(messages[j], signatures[j], keypair.public_bytes)
-                end_time = time.time()
-                times.append(end_time - start_time)
-
-            times.sort()
-            times = times[1:-1]
-            avg_time = sum(times) / len(times)
-            results.append(("EdDSA", "Ed25519", "verify", message_size, message_count, "", "", avg_time))
+            for _ in range(BENCHMARK_RUNS):
+                start_time = time.perf_counter()
+                for message, signature in zip(messages, signatures):
+                    verify(message, signature)
+                times.append(time.perf_counter() - start_time)
+            results.append(("EdDSA", curve_name, "verify", message_size, message_count, "", "", _trimmed_mean(times)))
 
     return results
+
+
+def benchmark_ed25519():
+    keypair = Ed25519Keypair.from_private_bytes(random.randbytes(32))
+    return _benchmark_eddsa(
+        "Ed25519",
+        lambda message: Ed25519.sign(message, keypair),
+        lambda message, signature: Ed25519.verify(signature, message, keypair.public_bytes),
+        64,
+    )
 
 
 def benchmark_ed448():
     keypair = Ed448Keypair.from_private_bytes(random.randbytes(57))
+    return _benchmark_eddsa(
+        "Ed448",
+        lambda message: Ed448.sign(message, keypair, b"benchmark"),
+        lambda message, signature: Ed448.verify(signature, message, keypair.public_bytes, b"benchmark"),
+        114,
+    )
 
-    results = []
-    for message_size in MESSAGE_SIZES:
-        for message_count in MESSAGE_COUNTS:
-            print(f"Benchmarking EdDSA Ed448 with message size {message_size} bytes and message count {message_count}...")
 
-            messages = [random.randbytes(message_size) for _ in range(message_count)]
+def _benchmark_frost_setup(
+    participant_count: int,
+    participant_list: list[int],
+    participant_processes: list[ParticipantProcess],
+    hashing: FrostHashing,
+    curve: EdwardsCurve,
+    scalar_size: int
+) -> tuple[FrostCoordinator, float]:
+    times = []
+    coordinator: FrostCoordinator | None = None
+    for _ in range(BENCHMARK_RUNS):
+        start_time = time.perf_counter()
+        _wait_for_process_calls([process.reset() for process in participant_processes])
 
-            times = []
-            for i in range(5):
-                start_time = time.time()
-                for message in messages:
-                    Ed448.sign(message, keypair, b"benchmark")
-                end_time = time.time()
-                times.append(end_time - start_time)
+        coordinator = FrostCoordinator(participant_count, participant_list, hashing, curve)
+        setup_calls: list[ParticipantProcessCall[None]] = []
+        participant_connections = {
+            participant_id: lambda share, vss_commitment, process=process, calls=setup_calls: calls.append(
+                process.set_and_verify_dealer_info(share, vss_commitment)
+            )
+            for participant_id, process in zip(participant_list, participant_processes)
+        }
+        trusted_dealer = FrostTrustedDealer.from_private_bytes(
+            RANDOM_SEED.to_bytes(scalar_size, "little"),
+            participant_count,
+            participant_list,
+            participant_connections,
+            coordinator.set_dealer_info,
+            curve,
+        )
+        trusted_dealer.keygen()
+        _wait_for_process_calls(setup_calls)
+        times.append(time.perf_counter() - start_time)
 
-            times.sort()
-            times = times[1:-1]
-            avg_time = sum(times) / len(times)
-            results.append(("EdDSA", "Ed448", "sign", message_size, message_count, "", "", avg_time))
+    if coordinator is None:
+        raise RuntimeError("FROST setup did not create its coordinator")
+    return coordinator, _trimmed_mean(times)
 
-            signatures = [Ed448.sign(message, keypair, b"benchmark") for message in messages]
-            for i in range(0, len(signatures), 2):
-                signatures[i] = random.randbytes(114)
 
-            times = []
-            for i in range(5):
-                start_time = time.time()
-                for j in range(len(messages)):
-                    Ed448.verify(messages[j], signatures[j], keypair.public_bytes, b"benchmark")
-                end_time = time.time()
-                times.append(end_time - start_time)
-
-            times.sort()
-            times = times[1:-1]
-            avg_time = sum(times) / len(times)
-            results.append(("EdDSA", "Ed448", "verify", message_size, message_count, "", "", avg_time))
-
-    return results
+def _estimate_frost_data_transferred(scalar_size: int, message_size: int, message_count: int, participant_count: int) -> int:
+    session_id_size = 2 * scalar_size
+    return (
+        (session_id_size + 2 + 4 * scalar_size) * participant_count * message_count
+        + (
+            session_id_size
+            + message_size
+            + 2 * participant_count
+            + (2 + 2 * scalar_size) * participant_count
+        )
+        * participant_count
+        * message_count
+        + (session_id_size + 2 + scalar_size) * participant_count * message_count
+    )
 
 
 def _benchmark_frost(
@@ -262,16 +293,13 @@ def _benchmark_frost(
     curve_factory: Callable[[], EdwardsCurve],
     hashing_factory: Callable[[], FrostHashing],
     scalar_size: int,
-    setup_runs: int,
 ):
     results = []
     for participant_count in PARTICIPANT_COUNTS:
-        data = 0
         curve = curve_factory()
         hashing = hashing_factory()
         participant_list = list(range(participant_count))
         participant_processes: list[ParticipantProcess] = []
-        coordinator: FrostCoordinator | None = None
 
         try:
             # Wait for every process to initialize before starting protocol setup timings.
@@ -280,38 +308,15 @@ def _benchmark_frost(
                     ParticipantProcess(participant_id, participant_count, participant_count, curve_name)
                 )
 
-            times = []
-            for _ in range(setup_runs):
-                start_time = time.time()
-                _wait_for_process_calls([process.reset() for process in participant_processes])
-
-                coordinator = FrostCoordinator(participant_count, participant_list, hashing, curve)
-                setup_calls: list[ParticipantProcessCall[None]] = []
-                participant_connections = {
-                    participant_id: lambda share, vss_commitment, process=process: setup_calls.append(
-                        process.set_and_verify_dealer_info(share, vss_commitment)
-                    )
-                    for participant_id, process in zip(participant_list, participant_processes)
-                }
-                trusted_dealer = FrostTrustedDealer.from_private_bytes(
-                    RANDOM_SEED.to_bytes(scalar_size, "little"),
-                    participant_count,
-                    participant_list,
-                    participant_connections,
-                    coordinator.set_dealer_info,
-                    curve,
-                )
-                trusted_dealer.keygen()
-                _wait_for_process_calls(setup_calls)
-
-                times.append(time.time() - start_time)
-
-            if coordinator is None:
-                raise RuntimeError("FROST setup did not create its coordinator")
-
-            times.sort()
-            avg_time = sum(times[1:-1]) / len(times[1:-1])
-            results.append(("FROST", curve_name, "setup", "", "", participant_count, data, avg_time))
+            coordinator, avg_time = _benchmark_frost_setup(
+                participant_count,
+                participant_list,
+                participant_processes,
+                hashing,
+                curve,
+                scalar_size,
+            )
+            results.append(("FROST", curve_name, "setup", "", "", participant_count, 0, avg_time))
 
             for message_size in MESSAGE_SIZES:
                 for message_count in MESSAGE_COUNTS:
@@ -319,13 +324,12 @@ def _benchmark_frost(
                         f"Benchmarking FROST {curve_name} with {participant_count} participants, "
                         f"message size {message_size} bytes and message count {message_count}..."
                     )
-                    data = 0
                     messages = [random.randbytes(message_size) for _ in range(message_count)]
 
                     times = []
-                    for i in range(5):
-                        print(f"Run {i+1}/5")
-                        start_time = time.time()
+                    for i in range(BENCHMARK_RUNS):
+                        print(f"Run {i+1}/{BENCHMARK_RUNS}")
+                        start_time = time.perf_counter()
 
                         for message in messages:
                             session_id = coordinator.create_signing_session(message)
@@ -348,21 +352,10 @@ def _benchmark_frost(
 
                             coordinator.aggregate(session_id)
 
-                        times.append(time.time() - start_time)
+                        times.append(time.perf_counter() - start_time)
 
-                    session_id_size = 2 * scalar_size
-                    data += (session_id_size + 2 + 4 * scalar_size) * participant_count * message_count
-                    data += (
-                        session_id_size
-                        + message_size
-                        + 2 * participant_count
-                        + (2 + 2 * scalar_size) * participant_count
-                    ) * participant_count * message_count
-                    data += (session_id_size + 2 + scalar_size) * participant_count * message_count
-
-                    times.sort()
-                    avg_time = sum(times[1:-1]) / len(times[1:-1])
-                    results.append(("FROST", curve_name, "sign", message_size, message_count, participant_count, data, avg_time))
+                    data = _estimate_frost_data_transferred(scalar_size, message_size, message_count, participant_count)
+                    results.append(("FROST", curve_name, "sign", message_size, message_count, participant_count, data, _trimmed_mean(times)))
         finally:
             for process in participant_processes:
                 process.close()
@@ -371,11 +364,11 @@ def _benchmark_frost(
 
 
 def benchmark_frost_ed25519():
-    return _benchmark_frost("Ed25519", Ed25519Curve, Ed25519FrostHashing, 32, 5)
+    return _benchmark_frost("Ed25519", Ed25519Curve, Ed25519FrostHashing, 32)
 
 
 def benchmark_frost_ed448():
-    return _benchmark_frost("Ed448", Ed448Curve, Ed448FrostHashing, 57, 5)
+    return _benchmark_frost("Ed448", Ed448Curve, Ed448FrostHashing, 57)
 
 
 if __name__ == "__main__":
