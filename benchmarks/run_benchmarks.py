@@ -33,7 +33,7 @@ from eddsa_threshold.frost.trusted_dealer import FrostTrustedDealer
 MESSAGE_SIZES = [8, 128, 2048, 16384]
 MESSAGE_COUNTS = [8, 128, 512]
 
-PARTICIPANT_COUNTS = [8, 128, 512]  # t=n for FROST
+PARTICIPANT_COUNTS = [3, 7, 15, 31, 63]  # t=n for FROST
 BENCHMARK_RUNS = 5
 
 RANDOM_SEED = 42

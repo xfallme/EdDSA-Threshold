@@ -10,7 +10,7 @@ This folder contains the benchmark code for the library. It contains a script to
     - how long does it take to verify 8, 128, 512 signatures (50:50 real and garbage)
     - keep the same keypair for all runs
 - FROST signing in one process
-    - how long to create 8, 128, 512 signatures with 8, 128, 512 participants
+    - how long to create 8, 128, 512 signatures with 3, 7, 15, 31, 63 participants
     - how does the data that has to be transfered increase with 8, 128, 512 participants (only counting raw bytes, not the overhead of the transport layer)
     - since the threshold is the relevant number here, we assume threshold = group size
     - if possible, the calculations (commitments, signature shares) are done in parallel, but the time is measured from the start of the first participant to the end of the last participant
